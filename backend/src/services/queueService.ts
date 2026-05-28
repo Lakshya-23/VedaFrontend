@@ -6,23 +6,20 @@ import { generateQuestionPaper } from "./aiService";
 
 let io: SocketServer;
 
-/** Must be called once from index.ts so the worker can broadcast events. */
 export const setSocketIO = (socketIO: SocketServer) => {
   io = socketIO;
 };
 
-/* ── Shared connection config (pass URL string — avoids ioredis version mismatch) */
 const conn = { url: REDIS_URL, maxRetriesPerRequest: null as null };
 
-/* ── Queue ────────────────────────────────────────────────────────── */
+// Queue 
 
 export const generationQueue = new Queue("generation", {
   connection: conn as any,
   prefix: "vedaai2",
 });
 
-/* ── Worker ───────────────────────────────────────────────────────── */
-
+// Worker
 export const startWorker = () => {
   const worker = new Worker(
     "generation",
@@ -31,7 +28,6 @@ export const startWorker = () => {
       console.log(`⚙️  Processing job for assignment ${assignmentId}`);
 
       try {
-        // Mark processing
         const assignment = await Assignment.findByIdAndUpdate(
           assignmentId,
           { status: "processing" },
@@ -44,7 +40,7 @@ export const startWorker = () => {
           status: "processing",
         });
 
-        // Call Gemini
+        // Call Api
         const paper = await generateQuestionPaper({
           questionTypes: assignment.questionTypes as any,
           additionalInstructions: assignment.additionalInstructions,
@@ -52,7 +48,6 @@ export const startWorker = () => {
           uploadedFileName: assignment.uploadedFileName,
         });
 
-        // Persist result
         const updated = await Assignment.findByIdAndUpdate(
           assignmentId,
           {
@@ -72,7 +67,7 @@ export const startWorker = () => {
         });
         return updated;
       } catch (err: any) {
-        console.error("❌ Generation failed:", err.message);
+        console.error(" Generation failed:", err.message);
         await Assignment.findByIdAndUpdate(assignmentId, { status: "failed" });
         io?.to(assignmentId).emit("status", {
           id: assignmentId,
@@ -85,19 +80,19 @@ export const startWorker = () => {
       connection: conn as any,
       prefix: "vedaai2",
       concurrency: 1,
-      // ⚠️  Conservative polling — Upstash free tier (10 000 cmds / day-ish)
-      drainDelay: 30_000, // check for new jobs every 30 s when idle
-      lockDuration: 120_000, // 2 min lock while Gemini responds
+      // Conservative polling
+      drainDelay: 30_000, 
+      lockDuration: 120_000, // 2 min lock
     }
   );
 
   worker.on("completed", (job) =>
-    console.log(`✅ Job ${job.id} completed`)
+    console.log(`Job ${job.id} completed`)
   );
   worker.on("failed", (job, err) =>
-    console.error(`❌ Job ${job?.id} failed:`, err.message)
+    console.error(` Job ${job?.id} failed:`, err.message)
   );
 
-  console.log("🏗️  BullMQ worker started (drainDelay 30 s)");
+  console.log("BullMQ worker started ");
   return worker;
 };
